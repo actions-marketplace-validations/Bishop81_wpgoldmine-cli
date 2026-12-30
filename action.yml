@@ -38,14 +38,30 @@ runs:
       shell: bash
       env:
         WPGOLDMINE_API_BASE: ${{ inputs.api-base }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_JSON: ${{ inputs.json }}
+        INPUT_OUTPUT_FILE: ${{ inputs.output-file }}
+      # Inputs reach the script only as environment variables. Writing an input
+      # expression inside `run` would let its text run as shell commands.
       run: |
         set -euo pipefail
-        JSON_FLAG=""
-        if [ "${{ inputs.json }}" = "true" ]; then JSON_FLAG="--json"; fi
-        OUT="$(npx -y wpgoldmine ${{ inputs.args }} $JSON_FLAG)"
+        # xargs splits on spaces and honors quotes, and runs nothing from the text.
+        SPLIT="$(printf '%s' "$INPUT_ARGS" | xargs -n1 printf '%s\n')"
+        ARGS=()
+        if [ -n "$SPLIT" ]; then
+          while IFS= read -r arg; do ARGS+=("$arg"); done <<< "$SPLIT"
+        fi
+        if [ "$INPUT_JSON" = "true" ]; then ARGS+=("--json"); fi
+        # Run from an empty folder with its own package.json. From the checked-out code, npx would
+        # use a package or .npmrc that a pull request put there instead of ours. Only npx moves:
+        # output-file is still relative to the working folder of the step.
+        RUN_DIR="$(mktemp -d)"
+        trap 'rm -rf "$RUN_DIR" || true' EXIT
+        echo '{}' > "$RUN_DIR/package.json"
+        OUT="$(cd "$RUN_DIR" && npx --yes --package=wpgoldmine@0.2.0 -- wpgoldmine ${ARGS[@]+"${ARGS[@]}"})"
         echo "$OUT"
-        if [ -n "${{ inputs.output-file }}" ]; then
-          printf '%s\n' "$OUT" > "${{ inputs.output-file }}"
+        if [ -n "$INPUT_OUTPUT_FILE" ]; then
+          printf '%s\n' "$OUT" > "$INPUT_OUTPUT_FILE"
         fi
         {
           echo 'result<<WPGOLDMINE_EOF'
